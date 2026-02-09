@@ -1,0 +1,5 @@
+# Database
+data/
+
+# R2 Credentials (if using local dev)
+.dev.vars
