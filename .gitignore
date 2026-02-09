@@ -3,3 +3,5 @@ data/
 
 # R2 Credentials (if using local dev)
 .dev.vars
+node_modules/
+.env
