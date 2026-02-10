@@ -14,4 +14,8 @@ export default defineConfig({
     // react's vite plugin must come after start's vite plugin
     viteReact(),
   ],
+  ssr: {
+    external: ['@cloudflare/workers-types'],
+    noExternal: ['@clerk/tanstack-react-start']
+  }
 })

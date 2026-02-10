@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
+import '../lib/polyfills' // Import process polyfill for Cloudflare Workers
 import { statementQueries, transactionQueries } from '../lib/database'
 import { uploadToR2, getFileFromR2 } from '../lib/r2'
 import { parseCSV, categorizeTransaction } from '../lib/csvParser'
@@ -28,7 +29,7 @@ export const uploadStatement = createServerFn({ method: 'POST' })
       
       // Create statement record
       console.log('Creating statement record...')
-      const statementId = statementQueries.create({
+      const statementId = await statementQueries.create({
         user_id: userId,
         file_name: fileName,
         file_url: fileKey,
@@ -54,10 +55,10 @@ export const uploadStatement = createServerFn({ method: 'POST' })
       
       // Bulk insert transactions
       console.log('Storing transactions in database...')
-      transactionQueries.bulkCreate(transactions)
+      await transactionQueries.bulkCreate(transactions)
       
       // Update statement status
-      statementQueries.updateStatus(statementId, 'completed', transactions.length)
+      await statementQueries.updateStatus(statementId, 'completed', transactions.length)
       console.log('Upload complete!')
       
       return { success: true, statementId, transactionCount: transactions.length }
@@ -71,31 +72,31 @@ export const uploadStatement = createServerFn({ method: 'POST' })
 export const getStatements = createServerFn({ method: 'GET' })
   .inputValidator((userId: string) => userId)
   .handler(async ({ data: userId }) => {
-    return statementQueries.getByUserId(userId)
+    return await statementQueries.getByUserId(userId)
   })
 
 export const getStatementById = createServerFn({ method: 'GET' })
   .inputValidator((id: number) => id)
   .handler(async ({ data: id }) => {
-    return statementQueries.getById(id)
+    return await statementQueries.getById(id)
   })
 
 export const getTransactionsByStatement = createServerFn({ method: 'GET' })
   .inputValidator((statementId: number) => statementId)
   .handler(async ({ data: statementId }) => {
-    const transactions = transactionQueries.getByStatementId(statementId)
+    const transactions = await transactionQueries.getByStatementId(statementId)
     return transactions
   })
 
 export const getRecentTransactions = createServerFn({ method: 'GET' })
   .inputValidator((data: { userId: string; limit?: number }) => data)
   .handler(async ({ data }) => {
-    return transactionQueries.getByUserId(data.userId, data.limit)
+    return await transactionQueries.getByUserId(data.userId, data.limit)
   })
 
 export const getCategoryAnalysis = createServerFn({ method: 'GET' })
   .inputValidator((statementId: number) => statementId)
   .handler(async ({ data: statementId }) => {
-    const categoryData = transactionQueries.getCategoryAggregation(statementId)
+    const categoryData = await transactionQueries.getCategoryAggregation(statementId)
     return categoryData
   })

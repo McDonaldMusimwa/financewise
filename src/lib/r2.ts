@@ -1,4 +1,5 @@
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
+import './polyfills' // Import process polyfill for Cloudflare Workers
 
 export interface R2Config {
   accountId: string
@@ -7,12 +8,22 @@ export interface R2Config {
   bucketName: string
 }
 
+// Helper function to get environment variables in both Node.js and Cloudflare Workers
+function getEnvVar(key: string, fallback = ''): string {
+  // In Cloudflare Workers context, env is passed as a global
+  if (typeof globalThis !== 'undefined' && 'env' in globalThis) {
+    return (globalThis as any).env?.[key] || fallback
+  }
+  // In Node.js context, use process.env
+  return process.env[key] || fallback
+}
+
 export function getR2Config(): R2Config {
   const config = {
-    accountId: process.env.CLOUDFLARE_R2_ACCOUNT_ID || '',
-    accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || '',
-    secretAccessKey: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '',
-    bucketName: process.env.CLOUDFLARE_R2_BUCKET_NAME || 'finace'
+    accountId: getEnvVar('CLOUDFLARE_R2_ACCOUNT_ID'),
+    accessKeyId: getEnvVar('CLOUDFLARE_R2_ACCESS_KEY_ID'),
+    secretAccessKey: getEnvVar('CLOUDFLARE_R2_SECRET_ACCESS_KEY'),
+    bucketName: getEnvVar('CLOUDFLARE_R2_BUCKET_NAME', 'finace')
   }
   
   console.log('R2 Config:', {

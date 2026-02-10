@@ -1,0 +1,19 @@
+name = "financewise"
+main = "dist/server/server.js"
+compatibility_date = "2024-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[build]
+command = "npm run build"
+watch_dir = "src"
+
+[env.development]
+name = "financewise-dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "financewise-db"
+database_id = "5d2ce1e1-527b-4341-b0a7-84d16e005cd7"
+
+[vars]
+NODE_ENV = "development"

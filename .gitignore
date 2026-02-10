@@ -5,3 +5,4 @@ data/
 .dev.vars
 node_modules/
 .env
+.dev.vars

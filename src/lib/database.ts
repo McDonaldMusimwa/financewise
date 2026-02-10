@@ -1,57 +1,50 @@
-import Database from 'better-sqlite3'
-import { join } from 'path'
+// Database configuration for Cloudflare D1
+import './polyfills' // Import process polyfill for Cloudflare Workers
 
-let db: Database.Database | null = null
-
-export function getDatabase() {
-  if (!db) {
-    const dbPath = join(process.cwd(), 'data', 'bankstatements.db')
-    db = new Database(dbPath)
-    db.pragma('journal_mode = WAL')
-    initializeDatabase(db)
-  }
-  return db
+// D1 Type definitions
+interface D1Database {
+  prepare(query: string): D1PreparedStatement
+  exec(query: string): D1Result
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]>
 }
 
-function initializeDatabase(database: Database.Database) {
-  // Statements table
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS statements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id TEXT NOT NULL,
-      file_name TEXT NOT NULL,
-      file_url TEXT NOT NULL,
-      upload_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-      bank_name TEXT,
-      statement_period TEXT,
-      total_transactions INTEGER DEFAULT 0,
-      status TEXT DEFAULT 'processing'
-    )
-  `)
+interface D1PreparedStatement {
+  bind(...values: any[]): D1PreparedStatement
+  first<T = any>(): Promise<T | null>
+  run(): Promise<D1Result>
+  all<T = any>(): Promise<D1Result<T>>
+}
 
-  // Transactions table
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS transactions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      statement_id INTEGER NOT NULL,
-      user_id TEXT NOT NULL,
-      transaction_date DATE NOT NULL,
-      description TEXT NOT NULL,
-      amount REAL NOT NULL,
-      balance REAL,
-      category TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (statement_id) REFERENCES statements(id) ON DELETE CASCADE
-    )
-  `)
+interface D1Result<T = any> {
+  results?: T[]
+  success: boolean
+  meta: {
+    last_row_id?: number
+    changes?: number
+    served_by?: string
+    duration?: number
+  }
+}
 
-  // Create indexes
-  database.exec(`
-    CREATE INDEX IF NOT EXISTS idx_statements_user ON statements(user_id);
-    CREATE INDEX IF NOT EXISTS idx_transactions_statement ON transactions(statement_id);
-    CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id);
-    CREATE INDEX IF NOT EXISTS idx_transactions_category ON transactions(category);
-  `)
+// Get database instance - in production this will be injected by Cloudflare Workers
+// In development, we'll use a local D1 database
+let db: D1Database | null = null
+
+export function getDatabase(): D1Database {
+  if (!db) {
+    // In production, this will be the D1 binding from wrangler.toml
+    // In development, you can use wrangler dev for local D1
+    if (typeof globalThis !== 'undefined' && 'DB' in globalThis) {
+      db = (globalThis as any).DB as D1Database
+    } else if (typeof globalThis !== 'undefined' && 'env' in globalThis && (globalThis as any).env?.DB) {
+      // Alternative access pattern for Cloudflare Workers
+      db = (globalThis as any).env.DB as D1Database
+    } else {
+      // Fallback for local development - you'll need to run with wrangler dev
+      throw new Error('D1 Database not available. Make sure to run with wrangler dev or deploy to Cloudflare.')
+    }
+  }
+  return db
 }
 
 export interface Statement {
@@ -79,57 +72,82 @@ export interface Transaction {
 }
 
 export const statementQueries = {
-  getByUserId: (userId: string): Statement[] => {
+  getByUserId: async (userId: string): Promise<Statement[]> => {
     const db = getDatabase()
-    return db.prepare('SELECT * FROM statements WHERE user_id = ? ORDER BY upload_date DESC').all(userId) as Statement[]
+    const result = await db.prepare('SELECT * FROM statements WHERE user_id = ? ORDER BY upload_date DESC')
+      .bind(userId)
+      .all<Statement>()
+    return result.results || []
   },
 
-  getById: (id: number): Statement | undefined => {
+  getById: async (id: number): Promise<Statement | null> => {
     const db = getDatabase()
-    return db.prepare('SELECT * FROM statements WHERE id = ?').get(id) as Statement | undefined
+    const result = await db.prepare('SELECT * FROM statements WHERE id = ?')
+      .bind(id)
+      .first<Statement>()
+    return result
   },
 
-  create: (statement: Omit<Statement, 'id' | 'upload_date' | 'total_transactions' | 'status'>) => {
+  create: async (statement: Omit<Statement, 'id' | 'upload_date' | 'total_transactions' | 'status'>): Promise<number> => {
     const db = getDatabase()
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO statements (user_id, file_name, file_url, bank_name, statement_period)
       VALUES (?, ?, ?, ?, ?)
-    `).run(statement.user_id, statement.file_name, statement.file_url, statement.bank_name, statement.statement_period)
-    return result.lastInsertRowid as number
+    `).bind(
+      statement.user_id,
+      statement.file_name,
+      statement.file_url,
+      statement.bank_name,
+      statement.statement_period
+    ).run()
+    
+    return result.meta.last_row_id || 0
   },
 
-  updateStatus: (id: number, status: string, totalTransactions?: number) => {
+  updateStatus: async (id: number, status: string, totalTransactions?: number): Promise<void> => {
     const db = getDatabase()
     if (totalTransactions !== undefined) {
-      db.prepare('UPDATE statements SET status = ?, total_transactions = ? WHERE id = ?').run(status, totalTransactions, id)
+      await db.prepare('UPDATE statements SET status = ?, total_transactions = ? WHERE id = ?')
+        .bind(status, totalTransactions, id)
+        .run()
     } else {
-      db.prepare('UPDATE statements SET status = ? WHERE id = ?').run(status, id)
+      await db.prepare('UPDATE statements SET status = ? WHERE id = ?')
+        .bind(status, id)
+        .run()
     }
   }
 }
 
 export const transactionQueries = {
-  getByStatementId: (statementId: number): Transaction[] => {
+  getByStatementId: async (statementId: number): Promise<Transaction[]> => {
     const db = getDatabase()
-    return db.prepare('SELECT * FROM transactions WHERE statement_id = ? ORDER BY transaction_date DESC').all(statementId) as Transaction[]
+    const result = await db.prepare('SELECT * FROM transactions WHERE statement_id = ? ORDER BY transaction_date DESC')
+      .bind(statementId)
+      .all<Transaction>()
+    return result.results || []
   },
 
-  getByUserId: (userId: string, limit?: number): Transaction[] => {
+  getByUserId: async (userId: string, limit?: number): Promise<Transaction[]> => {
     const db = getDatabase()
     const query = limit 
       ? 'SELECT * FROM transactions WHERE user_id = ? ORDER BY transaction_date DESC LIMIT ?'
       : 'SELECT * FROM transactions WHERE user_id = ? ORDER BY transaction_date DESC'
-    return limit 
-      ? db.prepare(query).all(userId, limit) as Transaction[]
-      : db.prepare(query).all(userId) as Transaction[]
+    
+    const statement = db.prepare(query)
+    const boundStatement = limit 
+      ? statement.bind(userId, limit)
+      : statement.bind(userId)
+    
+    const result = await boundStatement.all<Transaction>()
+    return result.results || []
   },
 
-  create: (transaction: Omit<Transaction, 'id' | 'created_at'>) => {
+  create: async (transaction: Omit<Transaction, 'id' | 'created_at'>): Promise<number> => {
     const db = getDatabase()
-    const result = db.prepare(`
+    const result = await db.prepare(`
       INSERT INTO transactions (statement_id, user_id, transaction_date, description, amount, balance, category)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `).bind(
       transaction.statement_id,
       transaction.user_id,
       transaction.transaction_date,
@@ -137,42 +155,42 @@ export const transactionQueries = {
       transaction.amount,
       transaction.balance,
       transaction.category
-    )
-    return result.lastInsertRowid as number
+    ).run()
+    
+    return result.meta.last_row_id || 0
   },
 
-  bulkCreate: (transactions: Omit<Transaction, 'id' | 'created_at'>[]) => {
+  bulkCreate: async (transactions: Omit<Transaction, 'id' | 'created_at'>[]): Promise<void> => {
     const db = getDatabase()
-    const insert = db.prepare(`
-      INSERT INTO transactions (statement_id, user_id, transaction_date, description, amount, balance, category)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
-
-    const insertMany = db.transaction((txns: Omit<Transaction, 'id' | 'created_at'>[]) => {
-      for (const txn of txns) {
-        insert.run(
-          txn.statement_id,
-          txn.user_id,
-          txn.transaction_date,
-          txn.description,
-          txn.amount,
-          txn.balance,
-          txn.category
-        )
-      }
-    })
-
-    insertMany(transactions)
+    
+    // Prepare statements for batch execution
+    const statements = transactions.map(txn => 
+      db.prepare(`
+        INSERT INTO transactions (statement_id, user_id, transaction_date, description, amount, balance, category)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        txn.statement_id,
+        txn.user_id,
+        txn.transaction_date,
+        txn.description,
+        txn.amount,
+        txn.balance,
+        txn.category
+      )
+    )
+    
+    // Execute batch
+    await db.batch(statements)
   },
 
-  getCategoryAggregation: (statementId: number): Array<{
+  getCategoryAggregation: async (statementId: number): Promise<Array<{
     category: string
     count: number
     total: number
     average: number
-  }> => {
+  }>> => {
     const db = getDatabase()
-    return db.prepare(`
+    const result = await db.prepare(`
       SELECT 
         category,
         COUNT(*) as count,
@@ -182,11 +200,13 @@ export const transactionQueries = {
       WHERE statement_id = ? AND category IS NOT NULL
       GROUP BY category
       ORDER BY total DESC
-    `).all(statementId) as Array<{
+    `).bind(statementId).all<{
       category: string
       count: number
       total: number
       average: number
-    }>
+    }>()
+    
+    return result.results || []
   }
 }
